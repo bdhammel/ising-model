@@ -1,2 +1,5 @@
 *.mp4
 venv/
+.venv/
+__pycache__/
+.coverage

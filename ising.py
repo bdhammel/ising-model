@@ -6,7 +6,6 @@ import click
 
 
 class IsingLattice:
-
     def __init__(self, temperature, initial_state, size):
         self.size = size
         self.T = temperature
@@ -29,9 +28,9 @@ class IsingLattice:
             state, or uniformly magnetized, is supported
         """
 
-        if initial_state == 'r':
+        if initial_state == "r":
             system = np.random.choice([-1, 1], self.sqr_size)
-        elif initial_state == 'u':
+        elif initial_state == "u":
             system = np.ones(self.sqr_size)
         else:
             raise ValueError(
@@ -83,9 +82,15 @@ class IsingLattice:
         float
             energy of the site
         """
-        return -2*self.system[N, M]*(
-            self.system[self._bc(N - 1), M] + self.system[self._bc(N + 1), M]
-            + self.system[N, self._bc(M - 1)] + self.system[N, self._bc(M + 1)]
+        return (
+            -2
+            * self.system[N, M]
+            * (
+                self.system[self._bc(N - 1), M]
+                + self.system[self._bc(N + 1), M]
+                + self.system[N, self._bc(M - 1)]
+                + self.system[N, self._bc(M + 1)]
+            )
         )
 
     @property
@@ -100,8 +105,8 @@ class IsingLattice:
                 E += e
                 E_2 += e**2
 
-        U = (1./self.size**2)*E
-        U_2 = (1./self.size**2)*E_2
+        U = (1.0 / self.size**2) * E
+        U_2 = (1.0 / self.size**2) * E_2
 
         return U, U_2
 
@@ -112,16 +117,14 @@ class IsingLattice:
 
     @property
     def magnetization(self):
-        """Find the overall magnetization of the system
-        """
-        return np.abs(np.sum(self.system)/self.size**2)
+        """Find the overall magnetization of the system"""
+        return np.abs(np.sum(self.system) / self.size**2)
 
 
 def run(lattice, epochs, video=True):
-    """Run the simulation
-    """
+    """Run the simulation"""
 
-    FFMpegWriter = manimation.writers['ffmpeg']
+    FFMpegWriter = manimation.writers["ffmpeg"]
     writer = FFMpegWriter(fps=10)
 
     fig = plt.figure()
@@ -132,55 +135,57 @@ def run(lattice, epochs, video=True):
             N, M = np.random.randint(0, lattice.size, 2)
 
             # Calculate energy of a flipped spin
-            E = -1*lattice.energy(N, M)
+            E = -1 * lattice.energy(N, M)
 
             # "Roll the dice" to see if the spin is flipped
-            if E <= 0.:
+            if E <= 0.0:
                 lattice.system[N, M] *= -1
-            elif np.exp(-E/lattice.T) > np.random.rand():
+            elif np.exp(-E / lattice.T) > np.random.rand():
                 lattice.system[N, M] *= -1
 
-            if video and epoch % (epochs//75) == 0:
+            if video and epoch % (epochs // 75) == 0:
                 img = plt.imshow(
-                    lattice.system, interpolation='nearest', cmap='jet'
+                    lattice.system, interpolation="nearest", cmap="jet"
                 )
                 writer.grab_frame()
                 img.remove()
 
-    plt.close('all')
+    plt.close("all")
 
 
 @click.command()
 @click.option(
-    '--temperature', '-t',
+    "--temperature",
+    "-t",
     default=0.5,
     show_default=True,
-    help='temperature of the system'
+    help="temperature of the system",
 )
 @click.option(
-    '--initial-state', '-i',
-    default='r',
-    type=click.Choice(['r', 'u'], case_sensitive=False),
+    "--initial-state",
+    "-i",
+    default="r",
+    type=click.Choice(["r", "u"], case_sensitive=False),
     show_default=True,
-    help='(R)andom or (U)niform initial state of the system'
+    help="(R)andom or (U)niform initial state of the system",
 )
 @click.option(
-    '--size', '-s',
+    "--size",
+    "-s",
     default=100,
     show_default=True,
-    help='Number of sites, M, in the MxM lattice'
+    help="Number of sites, M, in the MxM lattice",
 )
 @click.option(
-    '--epochs', '-e',
+    "--epochs",
+    "-e",
     default=1_000_000,
     type=int,
     show_default=True,
-    help='Number of iterations to run the simulation for'
+    help="Number of iterations to run the simulation for",
 )
 @click.option(
-    '--video',
-    is_flag=True,
-    help='Record a video of the simulation progression'
+    "--video", is_flag=True, help="Record a video of the simulation progression"
 )
 def main(temperature, initial_state, size, epochs, video):
     lattice = IsingLattice(
