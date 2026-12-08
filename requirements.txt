@@ -1,7 +1,0 @@
-numpy
-matplotlib
-tqdm
-click
-pytest
-pytest-cov
-flake8

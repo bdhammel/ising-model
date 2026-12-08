@@ -1,4 +1,4 @@
-[![bdhammel](https://circleci.com/gh/bdhammel/ising-model.svg?style=shield)](https://app.circleci.com/pipelines/github/bdhammel/ising-model)
+[![CI](https://github.com/bdhammel/ising-model/actions/workflows/ci.yml/badge.svg)](https://github.com/bdhammel/ising-model/actions/workflows/ci.yml)
 
 # Ising Model
 
@@ -11,6 +11,16 @@ For a discussion of the theory, visit [my blog post](http://www.bdhammel.com/isi
 The initial conditions of the ising lattice can be specified by the `tempature`, `initial state`, and `size parameters` of the model.
 
 Running the simulation will output a video of system as it changes through out the run steps.
+
+
+## Setup
+
+Install the dependencies with [uv](https://docs.astral.sh/uv/), then run the
+commands below with `uv run`, as in `uv run python ising.py --help`.
+
+~~~bash
+$ uv sync
+~~~
 
 
 ## Example
