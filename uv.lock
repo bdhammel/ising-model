@@ -411,7 +411,7 @@ wheels = [
 [[package]]
 name = "ising-model"
 version = "0.1.0"
-source = { virtual = "." }
+source = { editable = "." }
 dependencies = [
     { name = "click" },
     { name = "matplotlib" },
@@ -430,7 +430,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "click" },
+    { name = "click", specifier = ">=8.2" },
     { name = "matplotlib" },
     { name = "numpy" },
     { name = "tqdm" },

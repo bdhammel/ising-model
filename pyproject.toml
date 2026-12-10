@@ -6,11 +6,23 @@ readme = "README.md"
 license = "Unlicense"
 requires-python = ">=3.11"
 dependencies = [
-    "click",
+    # 8.2 keeps stderr out of CliRunner's result.stdout, which test.py reads
+    "click>=8.2",
     "matplotlib",
     "numpy",
     "tqdm",
 ]
+
+[project.scripts]
+ising = "ising:main"
+
+[build-system]
+# 77 reads the SPDX license expression above
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+py-modules = ["ising"]
 
 [dependency-groups]
 dev = [

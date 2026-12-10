@@ -37,3 +37,5 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - run: uv sync --locked
       - run: uv run pytest --cov=ising --cov-report=term-missing test.py
+      - name: Run the installed ising command
+        run: uv run ising --size 8 --epochs 200 --seed 0
