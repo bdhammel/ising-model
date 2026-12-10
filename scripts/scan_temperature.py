@@ -147,7 +147,7 @@ def _done(path):
 )
 @click.option(
     "--out",
-    default="results/scan_temperature.csv",
+    default="media/scan_temperature.csv",
     type=click.Path(dir_okay=False, path_type=Path),
     show_default=True,
     help="CSV file to append rows to",

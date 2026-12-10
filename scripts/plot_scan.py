@@ -5,9 +5,11 @@ peak of each lattice size against the exact finite-lattice peak and T_c, and
 draws c(T) and |m|(T) with the exact results.
 
 The peak of one run is the vertex of a parabola fitted to its heat capacity
-at the temperatures within WINDOW of the highest mean heat capacity. The
-same fit on the exact curve, sampled at the same temperatures, shows how far
-the parabola alone moves the peak.
+at the temperatures within WINDOW_TIMES_L / L of the highest mean heat
+capacity. The window narrows as 1/L because the peak does: a fixed window
+that suits L = 32 sees only the flat top of the L = 8 peak, where noise
+outweighs the curvature. The same fit on the exact curve, sampled at the
+same temperatures, shows how far the parabola alone moves the peak.
 
 Run from the repo root:
 
@@ -27,7 +29,7 @@ import numpy as np  # noqa: E402
 sys.path.insert(0, str(Path(__file__).parent))
 import exact_ising  # noqa: E402
 
-WINDOW = 0.04
+WINDOW_TIMES_L = 1.28
 # scan_temperature.py samples every 0.01 K between these temperatures
 FINE_RANGE = (2.20, 2.44)
 # Categorical slots 1 to 3, with a marker shape for each size, so that a size
@@ -64,7 +66,7 @@ def peaks(rows, size):
     temps, mean, _ = by_temperature(rows, "heat_capacity")
     fine = (temps >= FINE_RANGE[0] - 1e-9) & (temps <= FINE_RANGE[1] + 1e-9)
     top = temps[fine][np.argmax(mean[fine])]
-    used = temps[fine & (np.abs(temps - top) <= WINDOW + 1e-9)]
+    used = temps[np.abs(temps - top) <= WINDOW_TIMES_L / size + 1e-9]
     per_seed = []
     for seed in np.unique(rows["seed"]):
         run = rows[rows["seed"] == seed]
@@ -77,16 +79,30 @@ def peaks(rows, size):
 
 
 def deviation(rows, size):
-    """Largest |MC - exact| / exact of the seed-mean heat capacity, and the
-    share of temperatures where the mean is within 2 standard errors"""
-    temps, mean, sd = by_temperature(
-        rows[rows["size"] == size], "heat_capacity"
-    )
-    n = len(np.unique(rows["seed"]))
+    """(sim - exact) / exact of the seed-mean heat capacity at each
+    temperature: its mean and standard error across temperatures, which
+    shows a bias, and its largest size with the temperature it is at"""
+    temps, mean, _ = by_temperature(rows[rows["size"] == size], "heat_capacity")
     exact = exact_ising.heat_capacity(temps, size)
-    rel = np.abs(mean - exact) / exact
-    within = np.abs(mean - exact) <= 2 * sd / np.sqrt(n)
-    return rel.max(), temps[np.argmax(rel)], within.mean()
+    rel = (mean - exact) / exact
+    worst = int(np.argmax(np.abs(rel)))
+    return (
+        rel.mean(),
+        rel.std(ddof=1) / np.sqrt(len(rel)),
+        abs(rel[worst]),
+        temps[worst],
+    )
+
+
+def magnetization_deviation(rows, size, below=2.0):
+    """Largest |sim - exact| of <|m|> at or below a temperature, where the
+    infinite-lattice result holds for a finite lattice too"""
+    temps, mean, _ = by_temperature(
+        rows[rows["size"] == size], "abs_magnetization"
+    )
+    keep = temps <= below + 1e-9
+    exact = exact_ising.spontaneous_magnetization(temps[keep])
+    return np.max(np.abs(mean[keep] - exact))
 
 
 def _style(ax):
@@ -108,7 +124,8 @@ def plot(rows, sizes, out):
     for (color, marker), size in zip(STYLES, sizes):
         sub = rows[rows["size"] == size]
         exact_c = exact_ising.heat_capacity(fine_t, size)
-        ax_c.plot(fine_t, exact_c, color=color, linewidth=1.5, zorder=2)
+        # Above the points, so the exact curve shows through dense samples
+        ax_c.plot(fine_t, exact_c, color=color, linewidth=1.2, zorder=4)
         for ax, column in (
             (ax_c, "heat_capacity"),
             (ax_m, "abs_magnetization"),
@@ -128,24 +145,24 @@ def plot(rows, sizes, out):
                 label=f"L = {size}",
                 zorder=3,
             )
-        top = np.argmax(exact_c)
-        ax_c.annotate(
+        # Name each size at the right end of its magnetization, where the
+        # three sizes sit well apart
+        ax_m.annotate(
             f"L = {size}",
-            (fine_t[top], exact_c[top]),
-            xytext=(14, 8),
+            (temps[-1], mean[-1]),
+            xytext=(6, 0),
             textcoords="offset points",
-            ha="left",
-            va="bottom",
+            va="center",
             color=INK,
             fontsize=9,
         )
 
-    ax_m.plot(
+    (onsager,) = ax_m.plot(
         fine_t,
         exact_ising.spontaneous_magnetization(fine_t),
         color=INK_2,
-        linewidth=1.5,
-        zorder=2,
+        linewidth=1.2,
+        zorder=4,
         label="exact, infinite lattice",
     )
     for ax in (ax_c, ax_m):
@@ -175,7 +192,9 @@ def plot(rows, sizes, out):
         fontsize=10,
         loc="left",
     )
-    ax_m.legend(frameon=False, fontsize=9, labelcolor=INK_2)
+    ax_c.set_xlim(1.4, 3.75)
+    ax_c.legend(frameon=False, fontsize=9, labelcolor=INK_2)
+    ax_m.legend(handles=[onsager], frameon=False, fontsize=9, labelcolor=INK_2)
     n = len(np.unique(rows["seed"]))
     fig.text(
         0.005,
@@ -193,7 +212,7 @@ def plot(rows, sizes, out):
 @click.option(
     "--csv",
     "csv_path",
-    default="results/scan_temperature.csv",
+    default="media/scan_temperature.csv",
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
     show_default=True,
 )
@@ -210,19 +229,22 @@ def main(csv_path, out):
     print(
         "| L | Simulated peak T | Exact peak T, this lattice"
         " | Same fit on exact curve | Peak minus T_c (sim) | Fit window"
-        " | Max |sim - exact| / exact | Within 2 SE of exact |"
+        " | Mean (sim - exact) / exact of c | Largest | Largest |m| error,"
+        " T <= 2.0 |"
     )
-    print("|---|---|---|---|---|---|---|---|")
+    print("|---|---|---|---|---|---|---|---|---|")
     for size in sizes:
         per_seed, exact_fit, used = peaks(rows, size)
         exact_peak, _ = exact_ising.heat_capacity_peak(size)
-        worst, at, within = deviation(rows, size)
+        bias, bias_se, worst, at = deviation(rows, size)
+        m_err = magnetization_deviation(rows, size)
         print(
             f"| {size} | {per_seed.mean():.4f} ± {per_seed.std(ddof=1):.4f}"
             f" | {exact_peak:.4f} | {exact_fit:.4f}"
             f" | {per_seed.mean() - exact_ising.T_C:+.4f}"
             f" | {used.min():.2f}–{used.max():.2f}"
-            f" | {worst:.1%} at T={at:.2f} | {within:.0%} |"
+            f" | {bias:+.2%} ± {bias_se:.2%} | {worst:.1%} at T={at:.2f}"
+            f" | {m_err:.4f} |"
         )
         print(f"    per seed: {np.round(per_seed, 4).tolist()}")
     out.parent.mkdir(parents=True, exist_ok=True)
