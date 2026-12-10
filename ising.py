@@ -1,4 +1,5 @@
 import contextlib
+from dataclasses import dataclass
 
 import numpy as np
 import matplotlib.animation as manimation
@@ -38,9 +39,9 @@ class IsingLattice:
         """
 
         if initial_state == "r":
-            system = rng.choice([-1, 1], self.sqr_size)
+            system = rng.choice(np.array([-1, 1], np.int8), self.sqr_size)
         elif initial_state == "u":
-            system = np.ones(self.sqr_size)
+            system = np.ones(self.sqr_size, np.int8)
         else:
             raise ValueError(
                 "Initial State must be 'r', random, or 'u', uniform"
@@ -73,11 +74,20 @@ class IsingLattice:
         else:
             return i
 
-    def energy(self, N, M):
-        """Calculate the energy of spin interaction at a given lattice site
-        i.e. the interaction of a Spin at lattice site n,m with its 4 neighbors
+    @property
+    def n_sites(self):
+        """Number of spins in the lattice, N^2"""
+        return self.size**2
 
-        - S_n,m*(S_n+1,m + Sn-1,m + S_n,m-1, + S_n,m+1)
+    def flip_energy(self, N, M):
+        """Energy change from flipping the spin at one lattice site
+
+        The spin S_n,m interacts with its 4 nearest neighbours, so flipping
+        it changes the total energy by
+
+            dE = 2 J S_n,m (S_n+1,m + S_n-1,m + S_n,m+1 + S_n,m-1)
+
+        with J = 1 and S_n,m the spin before the flip.
 
         Parameters
         ----------
@@ -88,11 +98,11 @@ class IsingLattice:
 
         Return
         ------
-        float
-            energy of the site
+        int
+            energy change dE, in units of J
         """
         return (
-            -2
+            2
             * self.system[N, M]
             * (
                 self.system[self._bc(N - 1), M]
@@ -103,31 +113,68 @@ class IsingLattice:
         )
 
     @property
-    def internal_energy(self):
-        e = 0
-        E = 0
-        E_2 = 0
+    def total_energy(self):
+        """Total energy of the lattice, E = -J sum_<ij> S_i S_j
 
-        for i in range(self.size):
-            for j in range(self.size):
-                e = self.energy(i, j)
-                E += e
-                E_2 += e**2
-
-        U = (1.0 / self.size**2) * E
-        U_2 = (1.0 / self.size**2) * E_2
-
-        return U, U_2
-
-    @property
-    def heat_capacity(self):
-        U, U_2 = self.internal_energy
-        return U_2 - U**2
+        The sum runs over nearest-neighbour bonds, each counted once by
+        pairing every site with its right and lower neighbour (periodic).
+        J = 1, so a uniform lattice has E = -2 per site and a checkerboard
+        has E = +2 per site.
+        """
+        s = self.system
+        bonds = s * (np.roll(s, -1, axis=0) + np.roll(s, -1, axis=1))
+        return -int(np.sum(bonds, dtype=np.int64))
 
     @property
     def magnetization(self):
-        """Find the overall magnetization of the system"""
-        return np.abs(np.sum(self.system) / self.size**2)
+        """Absolute magnetization per site of the current state, |M| / N^2
+
+        A fraction from 0 (no net alignment) to 1 (every spin aligned).
+        """
+        return abs(int(np.sum(self.system, dtype=np.int64))) / self.n_sites
+
+
+# eq=False: comparing the sample arrays with == would be ambiguous
+@dataclass(frozen=True, eq=False)
+class Measurements:
+    """Thermal averages from the states sampled during a run
+
+    The run samples the lattice once per sweep after its burn-in, and the
+    averages below are over those samples, with J = k_B = 1.
+
+    Attributes
+    ----------
+    temperature : float
+        temperature T of the run, in units of J / k_B
+    n_sites : int
+        number of spins, N^2
+    energies : numpy.ndarray
+        total energy E of each sampled state
+    magnetizations : numpy.ndarray
+        absolute magnetization per site, |M| / N^2, of each sampled state
+    """
+
+    temperature: float
+    n_sites: int
+    energies: np.ndarray
+    magnetizations: np.ndarray
+
+    @property
+    def energy_per_site(self):
+        """Internal energy per site, <E> / N^2"""
+        return float(np.mean(self.energies)) / self.n_sites
+
+    @property
+    def heat_capacity_per_site(self):
+        """Heat capacity per site, c = (<E^2> - <E>^2) / (N^2 T^2)"""
+        return float(np.var(self.energies)) / (
+            self.n_sites * self.temperature**2
+        )
+
+    @property
+    def magnetization_per_site(self):
+        """Mean absolute magnetization per site, <|M|> / N^2"""
+        return float(np.mean(self.magnetizations))
 
 
 class FFmpegNotFoundError(RuntimeError):
@@ -135,12 +182,12 @@ class FFmpegNotFoundError(RuntimeError):
 
 
 @contextlib.contextmanager
-def _video_recorder(lattice, output, epochs, fps=10, dpi=100):
+def _video_recorder(lattice, output, sweeps, fps=10, dpi=100):
     """Write the lattice to a video file while the simulation runs
 
-    Yields a callback, ``record(epoch)``, that adds the lattice as a frame
-    every ``epochs // FRAMES_PER_VIDEO`` epochs, or every epoch in a run
-    shorter than ``FRAMES_PER_VIDEO`` epochs.
+    Yields a callback, ``record(sweep)``, that adds the lattice as a frame
+    every ``sweeps // FRAMES_PER_VIDEO`` sweeps, or every sweep in a run
+    shorter than ``FRAMES_PER_VIDEO`` sweeps.
 
     Raises
     ------
@@ -161,10 +208,10 @@ def _video_recorder(lattice, output, epochs, fps=10, dpi=100):
         lattice.system, interpolation="nearest", cmap="jet", vmin=-1, vmax=1
     )
     writer = manimation.FFMpegWriter(fps=fps)
-    frame_interval = max(1, epochs // FRAMES_PER_VIDEO)
+    frame_interval = max(1, sweeps // FRAMES_PER_VIDEO)
 
-    def record(epoch):
-        if epoch % frame_interval == 0:
+    def record(sweep):
+        if sweep % frame_interval == 0:
             img.set_data(lattice.system)
             writer.grab_frame()
 
@@ -172,15 +219,25 @@ def _video_recorder(lattice, output, epochs, fps=10, dpi=100):
         yield record
 
 
-def run(lattice, epochs, video=False, output="ising.mp4", rng=None):
+def run(
+    lattice, sweeps, burn_in=None, video=False, output="ising.mp4", rng=None
+):
     """Run the simulation, flipping spins of the lattice in place
+
+    Each sweep makes one Metropolis flip attempt per site, at sites chosen
+    at random. After the burn-in, the run samples the lattice's energy and
+    magnetization once at the end of every sweep.
 
     Parameters
     ----------
     lattice : IsingLattice
         Lattice to evolve
-    epochs : int
-        Number of single-spin flip attempts
+    sweeps : int
+        Number of sweeps to run, burn-in included
+    burn_in : int or None
+        Number of initial sweeps to run before sampling starts, so the
+        averages leave out the approach to equilibrium. Must be less than
+        ``sweeps``. None burns in for half of the sweeps
     video : bool
         Write a video of the lattice to ``output``. Only a video needs ffmpeg
     output : str
@@ -188,34 +245,64 @@ def run(lattice, epochs, video=False, output="ising.mp4", rng=None):
     rng : None, int or numpy.random.Generator
         Seed or generator for choosing sites and accepting flips
 
+    Returns
+    -------
+    Measurements
+        The sampled energies and magnetizations, and their thermal averages
+
     Raises
     ------
+    ValueError
+        If ``sweeps`` is less than 1, or ``burn_in`` is not in [0, sweeps)
     FFmpegNotFoundError
         If ``video`` is True and matplotlib cannot find ffmpeg
     """
+    if burn_in is None:
+        burn_in = sweeps // 2
+    if sweeps < 1 or not 0 <= burn_in < sweeps:
+        raise ValueError(
+            f"need sweeps >= 1 and 0 <= burn_in < sweeps, got "
+            f"sweeps={sweeps}, burn_in={burn_in}"
+        )
+
     rng = np.random.default_rng(rng)
+    energies = []
+    magnetizations = []
     recording = (
-        _video_recorder(lattice, output, epochs)
+        _video_recorder(lattice, output, sweeps)
         if video
         else contextlib.nullcontext()
     )
 
     with recording as record:
-        for epoch in tqdm(range(epochs)):
-            # Randomly select a site on the lattice
-            N, M = rng.integers(0, lattice.size, 2)
+        for sweep in tqdm(range(sweeps)):
+            # Randomly select one site per flip attempt, and a die for each
+            sites = rng.integers(0, lattice.size, (lattice.n_sites, 2))
+            dice = rng.random(lattice.n_sites)
 
-            # Calculate energy of a flipped spin
-            E = -1 * lattice.energy(N, M)
+            for (N, M), die in zip(sites.tolist(), dice.tolist()):
+                # Energy change if the spin is flipped
+                E = lattice.flip_energy(N, M)
 
-            # "Roll the dice" to see if the spin is flipped
-            if E <= 0.0:
-                lattice.system[N, M] *= -1
-            elif np.exp(-E / lattice.T) > rng.random():
-                lattice.system[N, M] *= -1
+                # "Roll the dice" to see if the spin is flipped
+                if E <= 0:
+                    lattice.system[N, M] *= -1
+                elif np.exp(-E / lattice.T) > die:
+                    lattice.system[N, M] *= -1
+
+            if sweep >= burn_in:
+                energies.append(lattice.total_energy)
+                magnetizations.append(lattice.magnetization)
 
             if record is not None:
-                record(epoch)
+                record(sweep)
+
+    return Measurements(
+        temperature=lattice.T,
+        n_sites=lattice.n_sites,
+        energies=np.array(energies, dtype=float),
+        magnetizations=np.array(magnetizations),
+    )
 
 
 @click.command()
@@ -244,12 +331,18 @@ def run(lattice, epochs, video=False, output="ising.mp4", rng=None):
     help="Number of sites, M, in the MxM lattice",
 )
 @click.option(
-    "--epochs",
-    "-e",
-    default=1_000_000,
-    type=int,
+    "--sweeps",
+    default=100,
+    type=click.IntRange(min=1),
     show_default=True,
-    help="Number of iterations to run the simulation for",
+    help="Number of sweeps to run, burn-in included. "
+    "A sweep is one flip attempt per site",
+)
+@click.option(
+    "--burn-in",
+    type=click.IntRange(min=0),
+    show_default="half of --sweeps",
+    help="Number of initial sweeps to leave out of the averages",
 )
 @click.option(
     "--video",
@@ -269,18 +362,45 @@ def run(lattice, epochs, video=False, output="ising.mp4", rng=None):
     type=click.IntRange(min=0),
     help="Seed for the random number generator, to repeat a run exactly",
 )
-def main(temperature, initial_state, size, epochs, video, output, seed):
+def main(
+    temperature, initial_state, size, sweeps, burn_in, video, output, seed
+):
+    if burn_in is None:
+        burn_in = sweeps // 2
+    if burn_in >= sweeps:
+        raise click.BadParameter(
+            "must be less than --sweeps, so that the run samples at least "
+            "one sweep",
+            param_hint="--burn-in",
+        )
+
     rng = np.random.default_rng(seed)
     lattice = IsingLattice(
         temperature=temperature, initial_state=initial_state, size=size, rng=rng
     )
     try:
-        run(lattice, epochs, video=video, output=output, rng=rng)
+        measured = run(
+            lattice,
+            sweeps,
+            burn_in=burn_in,
+            video=video,
+            output=output,
+            rng=rng,
+        )
     except FFmpegNotFoundError as err:
         raise click.ClickException(str(err)) from err
 
-    print(f"{'Net Magnetization [%]:':.<25}{lattice.magnetization:.2f}")
-    print(f"{'Heat Capacity [AU]:':.<25}{lattice.heat_capacity:.2f}")
+    results = [
+        ("Energy per site [J]", measured.energy_per_site),
+        ("Heat capacity per site [k_B]", measured.heat_capacity_per_site),
+        ("Magnetization per site |m|", measured.magnetization_per_site),
+    ]
+    print(
+        f"Averages over {sweeps - burn_in} sweeps, "
+        f"after a burn-in of {burn_in} sweeps"
+    )
+    for label, value in results:
+        print(f"{label + ':':.<32}{value:.4f}")
 
 
 if __name__ == "__main__":
