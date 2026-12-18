@@ -6,12 +6,14 @@ run starts from a uniform lattice, discards burn-in sweeps, then samples the
 lattice once per sweep. Temperatures between 2.20 and 2.44, around the heat
 capacity peak, get longer runs.
 
-The estimators are computed here from the spins, with J = k = 1:
+The energy, heat capacity and magnetization per site are the averages that
+``ising.run`` returns, with J = k = 1.
 
-- energy per site, e = <E> / N, with E = -sum of s_i s_j over each
-  nearest-neighbour bond once
-- heat capacity per site, c = (<E^2> - <E>^2) / (N T^2)
-- magnetization per site, <|M|> / N
+The rows in media/scan_temperature.csv come from commit 09584de, before
+``ising.run`` counted sweeps and measured the lattice itself. That version
+made the same updates and computed the same averages, but drew its random
+numbers in another order, so a new scan agrees with those rows within noise,
+not digit for digit.
 
 Run from the repo root; a rerun skips the runs already in the CSV file:
 
@@ -50,18 +52,9 @@ FIELDS = [
 ]
 
 
-# ising.run draws a progress bar on every call, and the scan calls it once
-# per sweep. setattr, because a type checker reads ising.tqdm as the class
+# ising.run draws a progress bar, and the workers' bars would overwrite each
+# other. setattr, because a type checker reads ising.tqdm as the class
 setattr(ising, "tqdm", partial(tqdm, disable=True))
-
-
-def total_energy(system):
-    """Energy of the lattice, counting each nearest-neighbour bond once"""
-    return -float(
-        np.sum(
-            system * (np.roll(system, 1, axis=0) + np.roll(system, 1, axis=1))
-        )
-    )
 
 
 def simulate(size, temperature, seed, burn_in, sweeps):
@@ -71,15 +64,8 @@ def simulate(size, temperature, seed, burn_in, sweeps):
         np.random.SeedSequence([seed, size, round(temperature * 100)])
     )
     lattice = ising.IsingLattice(temperature, "u", size, rng=rng)
-    n_sites = size * size
-
-    ising.run(lattice, burn_in * n_sites, rng=rng)
-    energies = np.empty(sweeps)
-    magnetizations = np.empty(sweeps)
-    for sweep in range(sweeps):
-        ising.run(lattice, n_sites, rng=rng)
-        energies[sweep] = total_energy(lattice.system)
-        magnetizations[sweep] = abs(float(np.sum(lattice.system)))
+    # ising.run counts the burn-in as part of its sweeps
+    measured = ising.run(lattice, burn_in + sweeps, burn_in=burn_in, rng=rng)
 
     return {
         "size": size,
@@ -87,9 +73,9 @@ def simulate(size, temperature, seed, burn_in, sweeps):
         "seed": seed,
         "burn_in": burn_in,
         "sweeps": sweeps,
-        "energy": float(energies.mean()) / n_sites,
-        "heat_capacity": float(energies.var()) / (n_sites * temperature**2),
-        "abs_magnetization": float(magnetizations.mean()) / n_sites,
+        "energy": measured.energy_per_site,
+        "heat_capacity": measured.heat_capacity_per_site,
+        "abs_magnetization": measured.magnetization_per_site,
         "seconds": round(time.perf_counter() - start, 1),
     }
 
